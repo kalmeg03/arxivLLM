@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Notebook.arXiv - Paper Analysis</title>
+    
+    <!-- PDF.js for in-browser PDF parsing and rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <!-- Marked.js for rendering Markdown in chat -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <style>
+        /* --- ArXiv Minimalist Theme --- */
+        :root {
+            --bg-color: #ffffff;
+            --text-color: #000000;
+            --header-bg: #ffffff;
+            --panel-bg: #f9f9f9;
+            --border-color: #cccccc;
+            --arxiv-red: #b31b1b;
+            --link-blue: #0000ee;
+            --link-hover: #551a8b;
+            --input-bg: #ffffff;
+            --indicator-off: #888888;
+            --indicator-on: #00cc00;
+            --indicator-err: #cc0000;
+            --chat-user: #e6f2ff;
+            --chat-bot: #ffffff;
+        }
+
+        body.dark {
+            --bg-color: #121212;
+            --text-color: #e0e0e0;
+            --header-bg: #1e1e1e;
+            --panel-bg: #1a1a1a;
+            --border-color: #444444;
+            --arxiv-red: #ff6b6b;
+            --link-blue: #66b3ff;
+            --link-hover: #99ccff;
+            --input-bg: #2d2d2d;
+            --chat-user: #2a3b4c;
+            --chat-bot: #1e1e1e;
+        }
+
+        body {
+            font-family: "Times New Roman", Times, serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+            transition: background-color 0.2s, color 0.2s;
+        }
+
+        /* Header */
+        header {
+            background-color: var(--header-bg);
+            border-bottom: 2px solid var(--arxiv-red);
+            padding: 8px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-shrink: 0;
+        }
+        
+        .header-left { display: flex; align-items: baseline; gap: 12px; }
+        .logo { font-size: 24px; font-weight: bold; color: var(--arxiv-red); text-decoration: none; font-family: sans-serif; letter-spacing: -0.5px; }
+        .subtitle { font-size: 14px; color: var(--text-color); font-style: italic; }
+
+        .header-right { display: flex; align-items: center; gap: 16px; font-size: 14px; font-family: sans-serif; }
+        
+        .api-container { display: flex; align-items: center; gap: 8px; }
+        input[type="password"], input[type="text"], textarea, select {
+            background: var(--input-bg);
+            color: var(--text-color);
+            border: 1px solid var(--border-color);
+            padding: 4px 8px;
+            font-family: sans-serif;
+            font-size: 13px;
+        }
+        input:focus, textarea:focus, select:focus { outline: 1px solid var(--arxiv-red); }
+        
+        .status-indicator {
+            width: 10px; height: 10px; border-radius: 50%;
+            background-color: var(--indicator-off);
+            box-shadow: 0 0 0 rgba(0,204,0,0);
+            transition: all 0.3s ease;
+        }
+        .status-indicator.valid { background-color: var(--indicator-on); box-shadow: 0 0 8px var(--indicator-on); }
+        .status-indicator.invalid { background-color: var(--indicator-err); box-shadow: 0 0 8px var(--indicator-err); }
+
+        button, .text-btn {
+            background: none; border: none; cursor: pointer;
+            color: var(--link-blue); text-decoration: none; font-family: sans-serif; font-size: 13px; padding: 0;
+        }
+        button:hover, .text-btn:hover { color: var(--link-hover); text-decoration: underline; }
+        button:disabled { color: var(--border-color); cursor: not-allowed; text-decoration: none; }
+
+        /* Main Layout */
+        main { display: flex; flex: 1; overflow: hidden; }
+
+        /* Sidebar (Left) */
+        .sidebar {
+            width: 250px; background-color: var(--panel-bg); border-right: 1px solid var(--border-color);
+            display: flex; flex-direction: column; flex-shrink: 0;
+        }
+        .sidebar-header { padding: 12px; border-bottom: 1px solid var(--border-color); font-family: sans-serif; font-size: 14px; font-weight: bold; }
+        .upload-btn {
+            display: block; width: calc(100% - 24px); margin: 0 auto; text-align: center;
+            background: #eeeeee; border: 1px solid #cccccc; padding: 6px; cursor: pointer; color: black; font-weight: normal; text-decoration: none;
+        }
+        body.dark .upload-btn { background: #333; border-color: #555; color: white; }
+        .upload-btn:hover { background: #dddddd; text-decoration: none; }
+        body.dark .upload-btn:hover { background: #444; }
+
+        .doc-list { flex: 1; overflow-y: auto; padding: 0; margin: 0; list-style: none; font-size: 14px; }
+        .doc-item {
+            padding: 8px 12px; border-bottom: 1px dashed var(--border-color);
+            display: flex; justify-content: space-between; align-items: center; cursor: pointer;
+        }
+        .doc-item:hover { background-color: var(--bg-color); }
+        .doc-item.active { font-weight: bold; background-color: var(--bg-color); border-left: 3px solid var(--arxiv-red); padding-left: 9px; }
+        .doc-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+        .doc-status { font-size: 11px; font-family: sans-serif; color: var(--border-color); }
+
+        /* Center Pane */
+        .center-pane { flex: 1; display: flex; flex-direction: column; background-color: var(--bg-color); }
+        .empty-state { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--border-color); font-size: 24px; font-style: italic; }
+        
+        /* Canvas Paper Viewer */
+        .viewer-container { display: flex; flex-direction: column; height: 100%; width: 100%; overflow: hidden; }
+        .viewer-toolbar {
+            background-color: var(--panel-bg);
+            border-bottom: 1px solid var(--border-color);
+            padding: 6px 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-family: sans-serif;
+            font-size: 13px;
+        }
+        .viewer-canvas-area {
+            flex: 1;
+            overflow: auto;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            padding: 16px;
+            background-color: #525659; /* Standard PDF reader background */
+        }
+        body.dark .viewer-canvas-area { background-color: #212121; }
+        #pdfCanvas {
+            background-color: white;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            max-width: 100%;
+        }
+
+        /* Chat Pane (Right) */
+        .chat-pane {
+            width: 380px; background-color: var(--panel-bg); border-left: 1px solid var(--border-color);
+            display: flex; flex-direction: column; flex-shrink: 0;
+        }
+        .chat-header {
+            padding: 8px 12px; border-bottom: 1px solid var(--border-color); font-family: sans-serif;
+            font-size: 14px; font-weight: bold; display: flex; justify-content: space-between;
+        }
+        .chat-history { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; font-size: 15px; line-height: 1.4; }
+        .message { padding: 8px 12px; border: 1px solid var(--border-color); }
+        .message.user { background-color: var(--chat-user); border-color: var(--link-blue); margin-left: 20px; }
+        .message.assistant { background-color: var(--chat-bot); margin-right: 20px; }
+        .msg-role { font-family: sans-serif; font-size: 11px; font-weight: bold; margin-bottom: 4px; color: var(--arxiv-red); text-transform: uppercase; }
+        .message.user .msg-role { color: var(--link-blue); }
+        
+        /* Markdown formatting inside chat */
+        .message-content p { margin: 0 0 8px 0; }
+        .message-content p:last-child { margin: 0; }
+        .message-content pre { background: var(--input-bg); padding: 8px; overflow-x: auto; font-family: monospace; font-size: 13px; border: 1px solid var(--border-color); }
+        .message-content code { font-family: monospace; background: var(--input-bg); padding: 2px 4px; border-radius: 3px; font-size: 13px; border: 1px solid var(--border-color); }
+
+        .chat-input-area { padding: 12px; border-top: 1px solid var(--border-color); background-color: var(--bg-color); }
+        
+        /* Selection Scope Control Area */
+        .scope-control {
+            margin-bottom: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-family: sans-serif;
+            font-size: 12px;
+        }
+        .scope-control select {
+            width: 100%;
+            font-size: 12px;
+            padding: 3px 6px;
+        }
+
+        .chat-input-wrapper { display: flex; gap: 8px; }
+        .chat-input-wrapper textarea { flex: 1; resize: none; height: 60px; }
+        .send-btn { font-weight: bold; border: 1px solid var(--border-color); padding: 0 12px; background: var(--panel-bg); color: var(--text-color); }
+        .send-btn:hover:not(:disabled) { background: #e0e0e0; color: black; text-decoration: none; }
+        body.dark .send-btn:hover:not(:disabled) { background: #444; color: white; }
+
+        /* Toast notifications instead of alerts */
+        #toast {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: var(--arxiv-red);
+            color: white;
+            padding: 8px 16px;
+            font-family: sans-serif;
+            font-size: 13px;
+            border-radius: 2px;
+            display: none;
+            z-index: 1000;
+        }
+
+        /* Loader */
+        .loading { display: inline-block; animation: blink 1s infinite; font-family: monospace; }
+        @keyframes blink { 0% { opacity: .2; } 20% { opacity: 1; } 100% { opacity: .2; } }
+
+    </style>
+</head>
+<body class="dark">
+
+    <header>
+        <div class="header-left">
+            <a href="#" class="logo">Notebook.arXiv</a>
+            <span class="subtitle">Computer Science > Document Analysis</span>
+        </div>
+        <div class="header-right">
+            <div class="api-container">
+                <label for="apiKey">API Key:</label>
+                <input type="password" id="apiKey" placeholder="Gemini 2.5 Flash Key" oninput="debounceApiKeyValidation()">
+                <div id="apiIndicator" class="status-indicator" title="API Key Status"></div>
+            </div>
+            <span>|</span>
+            <button onclick="toggleTheme()" class="text-btn">[ Toggle Theme ]</button>
+        </div>
+    </header>
+
+    <main>
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                Upload Papers
+                <div style="margin-top: 8px;">
+                    <label class="upload-btn">
+                        [ Browse PDF Files ]
+                        <input type="file" id="fileInput" multiple accept=".pdf" style="display: none;" onchange="handleFileUpload(event)">
+                    </label>
+                </div>
+            </div>
+            <ul class="doc-list" id="docList">
+                <li style="padding: 12px; color: var(--border-color); font-style: italic; font-size: 13px;">No papers uploaded.</li>
+            </ul>
+        </aside>
+
+        <!-- Center Document View (Direct Canvas Renderer) -->
+        <section class="center-pane">
+            <div id="emptyState" class="empty-state">No document selected for viewing.</div>
+            <div id="viewerContainer" class="viewer-container" style="display: none;">
+                <div class="viewer-toolbar">
+                    <div style="font-weight: bold; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" id="toolbarDocName">Paper</div>
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                        <button onclick="prevPage()">[ &lt; Prev ]</button>
+                        <span>Page <span id="pageNum">1</span> of <span id="pageCount">1</span></span>
+                        <button onclick="nextPage()">[ Next &gt; ]</button>
+                    </div>
+                    <div style="display: flex; gap: 8px;">
+                        <button onclick="zoomOut()">[ Zoom - ]</button>
+                        <span id="zoomPercent">100%</span>
+                        <button onclick="zoomIn()">[ Zoom + ]</button>
+                    </div>
+                </div>
+                <div class="viewer-canvas-area">
+                    <canvas id="pdfCanvas"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Right Chatbot -->
+        <aside class="chat-pane">
+            <div class="chat-header">
+                <span>arXiv LLM Agent</span>
+                <span style="color: var(--arxiv-red); font-weight: normal;">Gemini 2.5 Flash</span>
+            </div>
+            <div class="chat-history" id="chatHistory">
+                <div class="message assistant">
+                    <div class="msg-role">arXiv LLM</div>
+                    <div class="message-content">
+                        <strong>Greetings! I am arXiv LLM.</strong> I specialize in breaking down complex research publications into clear, layman's terms. 
+                        <br><br>
+                        <strong>Quick Start:</strong>
+                        <ol style="margin-top: 4px; padding-left: 20px;">
+                            <li>Pasted your Gemini API key above.</li>
+                            <li>Upload your academic papers (.pdf) on the left sidebar.</li>
+                            <li>Select your query target context below and ask anything!</li>
+                        </ol>
+                        I can explain tough methodologies, synthesise results, or chat about general concepts if no document context is selected.
+                    </div>
+                </div>
+            </div>
+            
+            <div class="chat-input-area">
+                <div class="scope-control">
+                    <label for="contextScope"><strong>Query Target Context:</strong></label>
+                    <select id="contextScope" onchange="handleScopeChange()">
+                        <option value="none">General Inquiry (No document context)</option>
+                        <option value="selected" disabled>Current Viewed Document (Upload paper first)</option>
+                        <option value="all" disabled>All Uploaded Documents (Upload paper first)</option>
+                    </select>
+                </div>
+                <div class="chat-input-wrapper">
+                    <textarea id="chatInput" placeholder="Ask arXiv LLM something... (Shift+Enter for newline)" onkeydown="checkEnter(event)"></textarea>
+                    <button id="sendBtn" class="send-btn" onclick="sendMessage()" disabled>Submit</button>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <div id="toast"></div>
+
+    <script>
+        // --- Safe Window Load Initialization ---
+        window.addEventListener('load', () => {
+            if (typeof pdfjsLib !== 'undefined') {
+                pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            }
+        });
+        
+        let documents = [];
+        let selectedDocId = null;
+        let isApiValid = false; 
+        let validationTimeout = null;
+
+        // Active page rendering details
+        let currentPdfDoc = null;
+        let currentPageNum = 1;
+        let currentScale = 1.3; 
+        let currentRenderTask = null; 
+        const canvas = document.getElementById('pdfCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // DOM Elements
+        const apiKeyInput = document.getElementById('apiKey');
+        const apiIndicator = document.getElementById('apiIndicator');
+        const fileInput = document.getElementById('fileInput');
+        const docList = document.getElementById('docList');
+        const emptyState = document.getElementById('emptyState');
+        const viewerContainer = document.getElementById('viewerContainer');
+        const toolbarDocName = document.getElementById('toolbarDocName');
+        const pageNumSpan = document.getElementById('pageNum');
+        const pageCountSpan = document.getElementById('pageCount');
+        const zoomPercentSpan = document.getElementById('zoomPercent');
+        const chatHistory = document.getElementById('chatHistory');
+        const chatInput = document.getElementById('chatInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const contextScope = document.getElementById('contextScope');
+        const toastElement = document.getElementById('toast');
+
+        // --- Toast Messenger ---
+        function showToast(message) {
+            toastElement.innerText = message;
+            toastElement.style.display = 'block';
+            setTimeout(() => {
+                toastElement.style.display = 'none';
+            }, 3500);
+        }
+
+        // --- Theme Management ---
+        function toggleTheme() {
+            document.body.classList.toggle('dark');
+            if (currentPdfDoc) {
+                renderPage(currentPageNum);
+            }
+        }
+
+        // --- API Validation ---
+        function debounceApiKeyValidation() {
+            clearTimeout(validationTimeout);
+            const key = apiKeyInput.value.trim();
+            
+            if (key.length === 0) {
+                apiIndicator.className = 'status-indicator';
+                isApiValid = false;
+                updateSendButton();
+                return;
+            }
+
+            apiIndicator.className = 'status-indicator';
+            
+            validationTimeout = setTimeout(() => {
+                validateApiKeyReal(key);
+            }, 600);
+        }
+
+        async function validateApiKeyReal(key) {
+            try {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
+                if (response.ok) {
+                    apiIndicator.className = 'status-indicator valid';
+                    isApiValid = true;
+                } else {
+                    apiIndicator.className = 'status-indicator invalid';
+                    isApiValid = false;
+                }
+            } catch (error) {
+                apiIndicator.className = 'status-indicator invalid';
+                isApiValid = false;
+            }
+            updateSendButton();
+        }
+
+        function updateSendButton() {
+            const hasKey = apiKeyInput.value.trim().length >= 10;
+            const hasQuery = chatInput.value.trim() !== '';
+            sendBtn.disabled = !hasKey || !hasQuery;
+        }
+
+        chatInput.addEventListener('input', updateSendButton);
+        apiKeyInput.addEventListener('input', updateSendButton);
+
+        // --- STREAMING_CHUNK: Implementing PDF file upload and text extraction ---
+        async function handleFileUpload(event) {
+            const files = Array.from(event.target.files);
+            if (!files.length) return;
+
+            if (documents.length === 0) docList.innerHTML = ''; 
+
+            for (const file of files) {
+                if (file.type !== 'application/pdf') {
+                    showToast('Only PDF files are accepted.');
+                    continue;
+                }
+
+                const docId = 'doc_' + Math.random().toString(36).substr(2, 9);
+                const objectUrl = URL.createObjectURL(file);
+                
+                const newDoc = {
+                    id: docId,
+                    name: file.name,
+                    url: objectUrl,
+                    pages: [],
+                    pdfInstance: null, 
+                    status: 'Extracting...'
+                };
+
+                documents.push(newDoc);
+                renderDocList();
+                if (!selectedDocId) selectDoc(docId); 
+
+                try {
+                    const arrayBuffer = await file.arrayBuffer();
+                    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                    newDoc.pdfInstance = pdf;
+                    
+                    const extractedPages = [];
+                    for (let i = 1; i <= pdf.numPages; i++) {
+                        const page = await pdf.getPage(i);
+                        const textContent = await page.getTextContent();
+                        const text = textContent.items.map(item => item.str).join(' ');
+                        extractedPages.push({ pageNumber: i, text: text.replace(/\s+/g, ' ') });
+                    }
+
+                    newDoc.pages = extractedPages;
+                    newDoc.status = 'Ready';
+                    
+                    if (selectedDocId === docId) {
+                        selectDoc(docId);
+                    }
+                    updateScopeDropdown();
+                } catch (error) {
+                    console.error("PDF Parse Error:", error);
+                    newDoc.status = 'Error';
+                    showToast('Failed to parse ' + file.name);
+                }
+                renderDocList();
+            }
+            event.target.value = ''; 
+        }
+
+        function renderDocList() {
+            if (documents.length === 0) {
+                docList.innerHTML = '<li style="padding: 12px; color: var(--border-color); font-style: italic; font-size: 13px;">No papers uploaded.</li>';
+                return;
+            }
+
+            docList.innerHTML = '';
+            documents.forEach(doc => {
+                const li = document.createElement('li');
+                li.className = `doc-item ${doc.id === selectedDocId ? 'active' : ''}`;
+                li.onclick = () => selectDoc(doc.id);
+                
+                li.innerHTML = `
+                    <div class="doc-name" title="${doc.name}">${doc.name}</div>
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                        <span class="doc-status">${doc.status}</span>
+                        <button onclick="deleteDoc('${doc.id}', event)" title="Remove">[x]</button>
+                    </div>
+                `;
+                docList.appendChild(li);
+            });
+        }
+
+        async function selectDoc(id) {
+            selectedDocId = id;
+            renderDocList();
+            const doc = documents.find(d => d.id === id);
+            if (doc && doc.pdfInstance) {
+                emptyState.style.display = 'none';
+                viewerContainer.style.display = 'flex';
+                toolbarDocName.innerText = doc.name;
+                
+                currentPdfDoc = doc.pdfInstance;
+                currentPageNum = 1;
+                pageCountSpan.innerText = currentPdfDoc.numPages;
+                
+                renderPage(currentPageNum);
+                updateScopeDropdown();
+            } else if (doc) {
+                emptyState.style.display = 'flex';
+                emptyState.innerText = "Extracting document data, please wait...";
+                viewerContainer.style.display = 'none';
+            }
+        }
+
+        // --- STREAMING_CHUNK: Sync context scope selector options ---
+        function updateScopeDropdown() {
+            const readyDocs = documents.filter(d => d.status === 'Ready');
+            const hasDocs = readyDocs.length > 0;
+            
+            const selectedOpt = contextScope.querySelector('option[value="selected"]');
+            const allOpt = contextScope.querySelector('option[value="all"]');
+            
+            if (hasDocs) {
+                selectedOpt.disabled = false;
+                allOpt.disabled = false;
+                
+                // If it was previous general and we just uploaded a first doc, optionally auto-adjust or label nicely
+                const currentDoc = readyDocs.find(d => d.id === selectedDocId);
+                if (currentDoc) {
+                    selectedOpt.text = `Current Document: "${currentDoc.name.substring(0, 20)}..."`;
+                } else {
+                    selectedOpt.text = "Current Viewed Document";
+                }
+                allOpt.text = `All Uploaded Documents (${readyDocs.length})`;
+                
+                // If user hadn't selected anything, default to the selected document context
+                if (contextScope.value === 'none') {
+                    contextScope.value = 'selected';
+                }
+            } else {
+                selectedOpt.disabled = true;
+                selectedOpt.text = "Current Viewed Document (Upload paper first)";
+                allOpt.disabled = true;
+                allOpt.text = "All Uploaded Documents (Upload paper first)";
+                contextScope.value = 'none';
+            }
+        }
+
+        function handleScopeChange() {
+            // Can be used to update placeholder text or trigger system notification
+        }
+
+        // --- STREAMING_CHUNK: Rendering pages on canvas ---
+        async function renderPage(num) {
+            if (!currentPdfDoc) return;
+            
+            if (currentRenderTask) {
+                currentRenderTask.cancel();
+                currentRenderTask = null;
+            }
+            
+            try {
+                const page = await currentPdfDoc.getPage(num);
+                const viewport = page.getViewport({ scale: currentScale });
+                
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+
+                const renderContext = {
+                    canvasContext: ctx,
+                    viewport: viewport
+                };
+
+                currentRenderTask = page.render(renderContext);
+                
+                await currentRenderTask.promise;
+                currentRenderTask = null; 
+                
+                pageNumSpan.innerText = num;
+                zoomPercentSpan.innerText = `${Math.round(currentScale * 100)}%`;
+            } catch (error) {
+                if (error.name !== 'RenderingCancelledException' && error.message !== 'Rendering cancelled, closed or replaced.') {
+                    console.error("Page Render Error: ", error);
+                }
+            }
+        }
+
+        function prevPage() {
+            if (currentPageNum <= 1) return;
+            currentPageNum--;
+            renderPage(currentPageNum);
+        }
+
+        function nextPage() {
+            if (!currentPdfDoc || currentPageNum >= currentPdfDoc.numPages) return;
+            currentPageNum++;
+            renderPage(currentPageNum);
+        }
+
+        function zoomIn() {
+            currentScale += 0.1;
+            renderPage(currentPageNum);
+        }
+
+        function zoomOut() {
+            if (currentScale <= 0.5) return;
+            currentScale -= 0.1;
+            renderPage(currentPageNum);
+        }
+
+        function deleteDoc(id, event) {
+            event.stopPropagation();
+            documents = documents.filter(d => d.id !== id);
+            if (selectedDocId === id) {
+                selectedDocId = documents.length > 0 ? documents[0].id : null;
+                if (selectedDocId) {
+                    selectDoc(selectedDocId);
+                } else {
+                    emptyState.style.display = 'flex';
+                    emptyState.innerText = "No document selected for viewing.";
+                    viewerContainer.style.display = 'none';
+                    currentPdfDoc = null;
+                }
+            }
+            renderDocList();
+            updateScopeDropdown();
+        }
+
+        // --- STREAMING_CHUNK: Connecting to Gemini 2.5 Flash API with agentic routing ---
+        function checkEnter(event) {
+            if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                if (!sendBtn.disabled) sendMessage();
+            }
+        }
+
+        function appendMessage(role, text) {
+            const msgDiv = document.createElement('div');
+            msgDiv.className = `message ${role}`;
+            
+            const roleName = role === 'user' ? 'Researcher' : 'arXiv LLM';
+            
+            let contentHtml = text;
+            if (role === 'assistant') {
+                contentHtml = (typeof marked !== 'undefined') ? marked.parse(text) : text;
+            } else {
+                contentHtml = `<p>${text.replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")}</p>`;
+            }
+
+            msgDiv.innerHTML = `
+                <div class="msg-role">${roleName}</div>
+                <div class="message-content">${contentHtml}</div>
+            `;
+            
+            chatHistory.appendChild(msgDiv);
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+
+        function appendLoader() {
+            const msgDiv = document.createElement('div');
+            msgDiv.className = `message assistant loader-msg`;
+            msgDiv.innerHTML = `
+                <div class="msg-role">arXiv LLM</div>
+                <div class="message-content"><span class="loading">Sifting papers... Translating formulas...</span></div>
+            `;
+            chatHistory.appendChild(msgDiv);
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+            return msgDiv;
+        }
+
+        async function sendMessage() {
+            const text = chatInput.value.trim();
+            const key = apiKeyInput.value.trim();
+            const scopeValue = contextScope.value;
+            if (!text || !key) return;
+
+            chatInput.value = '';
+            updateSendButton();
+            appendMessage('user', text);
+            const loaderDiv = appendLoader();
+
+            try {
+                let contextText = "";
+                let scopeLabel = "General Knowledge Mode (No docs attached)";
+                
+                // Assemble chosen context
+                if (scopeValue === 'selected') {
+                    const doc = documents.find(d => d.id === selectedDocId);
+                    if (doc && doc.status === 'Ready') {
+                        scopeLabel = `Document-specific Mode: "${doc.name}"`;
+                        contextText = `--- SINGLE DOCUMENT MANUSCRIPT TITLE: ${doc.name} ---\n`;
+                        doc.pages.forEach(p => {
+                            contextText += `[Page ${p.pageNumber}]: ${p.text}\n`;
+                        });
+                    }
+                } else if (scopeValue === 'all') {
+                    const readyDocs = documents.filter(d => d.status === 'Ready');
+                    scopeLabel = `Comprehensive Mode: All (${readyDocs.length}) Uploaded Documents`;
+                    contextText = readyDocs.map(doc => {
+                        let str = `--- DOCUMENT TITLE: ${doc.name} ---\n`;
+                        doc.pages.forEach(p => { str += `[Page ${p.pageNumber}]: ${p.text}\n`; });
+                        return str;
+                    }).join('\n\n');
+                }
+
+                const systemPrompt = `You are "arXiv LLM", an elite academic research assistant mastered in explaining highly complex, mathematically dense, and technical research papers in simple layman's language.
+
+AGENTIC ROUTING INSTRUCTIONS:
+1. If the user's query is conversational, generic, or completely unrelated to any uploaded manuscripts, answer freely and directly using your broad pre-trained general knowledge. You do not need to say "Information is absent from the provided manuscripts" for generic questions (e.g. "What is an neural network?", "How are you?"). Explain simply in a friendly layman style.
+2. If the user's query asks about facts, equations, methodologies, or findings inside the provided papers, use the provided MANUSCRIPT CONTEXT. Break down complex jargon into analogies and easy-to-understand explanations.
+3. CITATION MANDATE: Whenever you synthesize details from the provided manuscripts, you MUST append a citation format indicating exactly where the detail is located. Format this citation EXACTLY like this: [Doc: "filename.pdf", Page X].
+4. Maintain an encouraging, sharp, and helpful tone throughout. Always identify yourself as arXiv LLM.`;
+
+                const payload = {
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    contents: [
+                        {
+                            role: "user",
+                            parts: [
+                                { text: `ACTIVE QUERY TARGET CONTEXT: ${scopeLabel}\n\nMANUSCRIPT CONTEXT:\n${contextText || "No context documents are attached to this scope selection."}` },
+                                { text: `QUERY: ${text}` }
+                            ]
+                        }
+                    ]
+                };
+
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+                loaderDiv.remove();
+
+                if (data.error) {
+                    throw new Error(data.error.message || "API Execution Error");
+                }
+
+                const botText = data.candidates?.[0]?.content?.parts?.[0]?.text || "No response generated.";
+                appendMessage('assistant', botText);
+
+            } catch (error) {
+                loaderDiv.remove();
+                appendMessage('assistant', `**System Error:** ${error.message}. Please verify your API Key and network connection status.`);
+            }
+        }
+    </script>
+</body>
+</html>
